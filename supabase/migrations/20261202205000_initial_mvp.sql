@@ -292,6 +292,71 @@ $$;
 revoke all on function public.create_organization(text, text) from public, anon;
 grant execute on function public.create_organization(text, text) to authenticated;
 
+-- Organization owners/admins can request verification; approval remains a trusted admin action.
+create or replace function public.request_organization_verification(target_organization_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  affected_rows integer;
+  current_user_id uuid := (select auth.uid());
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+  update public.organizations
+  set verification_status = 'pending', updated_at = now()
+  where id = target_organization_id
+    and verification_status in ('unverified', 'rejected')
+    and private.has_org_role(id, array['owner','admin']);
+  get diagnostics affected_rows = row_count;
+  if affected_rows = 1 then
+    insert into public.audit_events (actor_user_id, action, resource_type, resource_id)
+    values (current_user_id, 'organization.verification_requested', 'organization', target_organization_id);
+    return true;
+  end if;
+  return false;
+end;
+$;
+
+revoke all on function public.request_organization_verification(uuid) from public, anon;
+grant execute on function public.request_organization_verification(uuid) to authenticated;
+
+-- Recruiters can submit draft vacancies for review, but cannot publish them.
+create or replace function public.submit_job_for_review(target_job_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  affected_rows integer;
+  current_user_id uuid := (select auth.uid());
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+  update public.jobs j
+  set status = 'pending_review', updated_at = now()
+  where j.id = target_job_id
+    and j.status = 'draft'
+    and j.created_by = current_user_id
+    and private.has_org_role(j.organization_id, array['owner','admin','recruiter']);
+  get diagnostics affected_rows = row_count;
+  if affected_rows = 1 then
+    insert into public.audit_events (actor_user_id, action, resource_type, resource_id)
+    values (current_user_id, 'job.submitted_for_review', 'job', target_job_id);
+    return true;
+  end if;
+  return false;
+end;
+$;
+
+revoke all on function public.submit_job_for_review(uuid) from public, anon;
+grant execute on function public.submit_job_for_review(uuid) to authenticated;
+
 -- A candidate may withdraw only their own application while it is still active.
 create or replace function public.withdraw_application(target_application_id uuid)
 returns boolean
