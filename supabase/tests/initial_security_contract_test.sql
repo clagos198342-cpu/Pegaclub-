@@ -1,7 +1,7 @@
 -- Static security-contract smoke tests for the initial schema.
 -- Run only against a disposable Supabase test database after applying migrations.
 begin;
-select plan(27);
+select plan(31);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.profiles'::regclass), 'profiles has RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations has RLS enabled');
@@ -34,6 +34,11 @@ select ok(not has_function_privilege('anon', 'public.withdraw_application(uuid)'
 
 select ok(has_function_privilege('authenticated', 'public.get_application_candidate_profile(uuid)', 'execute'), 'authenticated recruiters can call the scoped candidate profile RPC');
 select ok(not has_function_privilege('anon', 'public.get_application_candidate_profile(uuid)', 'execute'), 'anonymous users cannot call the candidate profile RPC');
+
+select ok(has_function_privilege('authenticated', 'public.request_organization_verification(uuid)', 'execute'), 'authenticated users can request organization verification through the controlled RPC');
+select ok(not has_function_privilege('anon', 'public.request_organization_verification(uuid)', 'execute'), 'anonymous users cannot request organization verification');
+select ok(has_function_privilege('authenticated', 'public.submit_job_for_review(uuid)', 'execute'), 'authenticated users can submit vacancies for review through the controlled RPC');
+select ok(not has_function_privilege('anon', 'public.submit_job_for_review(uuid)', 'execute'), 'anonymous users cannot submit vacancies for review');
 
 select * from finish();
 rollback;
