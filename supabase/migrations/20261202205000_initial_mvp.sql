@@ -223,6 +223,79 @@ $;
 revoke all on function public.submit_application(uuid, boolean) from public, anon;
 grant execute on function public.submit_application(uuid, boolean) to authenticated;
 
+
+-- A user creates an unverified organization and becomes its first owner atomically.
+create or replace function public.create_organization(legal_name_input text, display_name_input text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  current_user_id uuid := (select auth.uid());
+  new_organization_id uuid;
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+  if nullif(btrim(legal_name_input), '') is null
+     or nullif(btrim(display_name_input), '') is null
+     or length(btrim(legal_name_input)) > 200
+     or length(btrim(display_name_input)) > 120 then
+    raise exception 'valid organization names are required' using errcode = '22023';
+  end if;
+
+  insert into public.organizations (legal_name, display_name)
+  values (btrim(legal_name_input), btrim(display_name_input))
+  returning id into new_organization_id;
+
+  insert into public.organization_members (organization_id, user_id, role, status)
+  values (new_organization_id, current_user_id, 'owner', 'active');
+
+  insert into public.audit_events (actor_user_id, action, resource_type, resource_id)
+  values (current_user_id, 'organization.created', 'organization', new_organization_id);
+
+  return new_organization_id;
+end;
+$;
+
+revoke all on function public.create_organization(text, text) from public, anon;
+grant execute on function public.create_organization(text, text) to authenticated;
+
+-- A candidate may withdraw only their own application while it is still active.
+create or replace function public.withdraw_application(target_application_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  current_user_id uuid := (select auth.uid());
+  affected_rows integer;
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+
+  update public.applications
+  set status = 'withdrawn', updated_at = now()
+  where id = target_application_id
+    and candidate_user_id = current_user_id
+    and status in ('submitted', 'in_review', 'interview');
+
+  get diagnostics affected_rows = row_count;
+  if affected_rows = 1 then
+    insert into public.audit_events (actor_user_id, action, resource_type, resource_id)
+    values (current_user_id, 'application.withdrawn', 'application', target_application_id);
+    return true;
+  end if;
+  return false;
+end;
+$;
+
+revoke all on function public.withdraw_application(uuid) from public, anon;
+grant execute on function public.withdraw_application(uuid) to authenticated;
+
 -- No implicit public access. Grants and policies are explicit.
 revoke all on public.profiles, public.organizations, public.organization_members,
   public.jobs, public.applications, public.consent_records, public.audit_events
