@@ -70,6 +70,8 @@ create table public.applications (
   status text not null default 'submitted'
     check (status in ('submitted', 'in_review', 'interview', 'offer', 'hired', 'rejected', 'withdrawn')),
   candidate_consent_at timestamptz not null,
+  consent_policy_version text not null default 'application-sharing-v1'
+    check (consent_policy_version = 'application-sharing-v1'),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (job_id, candidate_user_id)
@@ -212,8 +214,8 @@ begin
     raise exception 'job is not available for applications' using errcode = '22023';
   end if;
 
-  insert into public.applications (job_id, candidate_user_id, candidate_consent_at)
-  values (target_job_id, current_user_id, now())
+  insert into public.applications (job_id, candidate_user_id, candidate_consent_at, consent_policy_version)
+  values (target_job_id, current_user_id, now(), 'application-sharing-v1')
   returning id into new_application_id;
 
   return new_application_id;
@@ -391,6 +393,54 @@ $$;
 revoke all on function public.withdraw_application(uuid) from public, anon;
 grant execute on function public.withdraw_application(uuid) to authenticated;
 
+
+-- Recruiters may advance applications only through an audited, constrained state machine.
+create or replace function public.update_application_status(target_application_id uuid, new_status text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  current_user_id uuid := (select auth.uid());
+  affected_rows integer;
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+
+  if new_status not in ('in_review', 'interview', 'offer', 'hired', 'rejected') then
+    raise exception 'invalid application status' using errcode = '22023';
+  end if;
+
+  update public.applications a
+  set status = new_status, updated_at = now()
+  from public.jobs j
+  where a.id = target_application_id
+    and j.id = a.job_id
+    and a.status <> 'withdrawn'
+    and (
+      (a.status = 'submitted' and new_status in ('in_review', 'interview', 'rejected'))
+      or (a.status = 'in_review' and new_status in ('interview', 'offer', 'rejected'))
+      or (a.status = 'interview' and new_status in ('offer', 'rejected'))
+      or (a.status = 'offer' and new_status in ('hired', 'rejected'))
+    )
+    and private.has_org_role(j.organization_id, array['owner','admin','recruiter']);
+
+  get diagnostics affected_rows = row_count;
+  if affected_rows = 1 then
+    insert into public.audit_events (actor_user_id, action, resource_type, resource_id, metadata_minimized)
+    values (current_user_id, 'application.status_changed', 'application', target_application_id,
+            jsonb_build_object('new_status', new_status));
+    return true;
+  end if;
+  return false;
+end;
+$;
+
+revoke all on function public.update_application_status(uuid, text) from public, anon;
+grant execute on function public.update_application_status(uuid, text) to authenticated;
+
 -- No implicit public access. Grants and policies are explicit.
 revoke all on public.profiles, public.organizations, public.organization_members,
   public.jobs, public.applications, public.consent_records, public.audit_events
@@ -406,9 +456,9 @@ grant insert (organization_id, created_by, title, description, region, commune, 
 grant update (title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant select on public.applications to authenticated;
 -- Applications are created only through submit_application(), which requires explicit consent.
--- No direct client INSERT/UPDATE/DELETE privileges are granted.
+-- Status changes use the audited update_application_status() RPC. No direct client writes.
 grant select on public.consent_records to authenticated;
-grant insert (user_id, purpose, policy_version, granted) on public.consent_records to authenticated;
+-- Consent records are server-controlled; clients cannot forge policy versions or timestamps.
 -- audit_events intentionally has no client grants; trusted server only.
 
 alter table public.profiles enable row level security;
@@ -480,7 +530,5 @@ create policy applications_read_candidate_or_org on public.applications
 -- Application status transitions are intentionally not exposed as direct client updates.
 create policy consent_read_self on public.consent_records
   for select to authenticated using (user_id = (select auth.uid()));
-create policy consent_insert_self on public.consent_records
-  for insert to authenticated with check (user_id = (select auth.uid()));
 
 -- No client-facing policy for audit_events: writes/reads are server-controlled.
