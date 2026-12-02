@@ -110,3 +110,10 @@ La región de São Paulo no equivale a cumplimiento legal chileno ni resuelve po
 - Firebase pricing plans: https://firebase.google.com/docs/projects/billing/firebase-pricing-plans
 
 **Conclusión:** Supabase es la opción técnica más coherente para el modelo relacional y multiempresa de Pegaclub. Esta decisión es una recomendación documentada, no una integración activa. El siguiente paso técnico es preparar migraciones SQL y pruebas RLS en el repositorio, sin conectar todavía credenciales ni datos reales.
+
+
+## Contrato de publicación pública
+
+La tabla `jobs` no concede SELECT directo al rol anónimo. Las ofertas públicas se consultan mediante `public.list_public_jobs()`, una función de lectura con columnas limitadas, que solo devuelve ofertas publicadas, vigentes y pertenecientes a organizaciones verificadas. El frontend público debe consumir ese RPC y no consultar tablas base directamente. El rol anónimo no recibe acceso a postulaciones, perfiles, membresías ni datos de empresas no públicos.
+
+Los cambios de estado de vacantes y postulaciones quedan reservados a operaciones de servidor. El cliente solo puede crear borradores con los campos permitidos y presentar una postulación; no puede establecer el estado de una vacante ni falsificar la fecha de consentimiento.
