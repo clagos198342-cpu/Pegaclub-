@@ -142,6 +142,44 @@ grant usage on schema private to authenticated;
 grant execute on function private.has_org_role(uuid, text[]) to authenticated;
 grant execute on function private.is_org_verified(uuid) to authenticated;
 
+
+-- Public listings are exposed only through a narrow RPC. The base jobs and
+-- organizations tables remain unavailable to anon, preventing broad row access.
+create or replace function public.list_public_jobs()
+returns table (
+  job_id uuid,
+  title text,
+  description text,
+  region text,
+  commune text,
+  work_mode text,
+  employment_type text,
+  salary_min numeric,
+  salary_max numeric,
+  salary_currency char(3),
+  published_at timestamptz,
+  organization_name text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $
+  select j.id, j.title, j.description, j.region, j.commune, j.work_mode,
+         j.employment_type, j.salary_min, j.salary_max, j.salary_currency,
+         j.published_at, o.display_name
+  from public.jobs j
+  join public.organizations o on o.id = j.organization_id
+  where j.status = 'published'
+    and o.verification_status = 'verified'
+    and (j.expires_at is null or j.expires_at > now())
+  order by j.published_at desc nulls last, j.created_at desc
+  limit 100;
+$;
+
+revoke all on function public.list_public_jobs() from public;
+grant execute on function public.list_public_jobs() to anon, authenticated;
+
 -- No implicit public access. Grants and policies are explicit.
 revoke all on public.profiles, public.organizations, public.organization_members,
   public.jobs, public.applications, public.consent_records, public.audit_events
@@ -156,7 +194,7 @@ grant select, delete on public.jobs to authenticated;
 grant insert (organization_id, created_by, title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant update (title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant select on public.applications to authenticated;
-grant insert (job_id, candidate_user_id, candidate_consent_at) on public.applications to authenticated;
+grant insert (job_id, candidate_user_id) on public.applications to authenticated;
 -- Application status transitions are server-controlled; no direct client UPDATE grant.
 grant select on public.consent_records to authenticated;
 grant insert (user_id, purpose, policy_version, granted) on public.consent_records to authenticated;
