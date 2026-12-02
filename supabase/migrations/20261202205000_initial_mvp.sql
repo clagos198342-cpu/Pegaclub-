@@ -147,11 +147,15 @@ revoke all on public.profiles, public.organizations, public.organization_members
   public.jobs, public.applications, public.consent_records, public.audit_events
 from anon, authenticated;
 
-grant select, insert, update on public.profiles to authenticated;
+grant select on public.profiles to authenticated;
+grant insert (id, display_name, headline, summary, region, commune, visibility) on public.profiles to authenticated;
+grant update (display_name, headline, summary, region, commune, visibility) on public.profiles to authenticated;
 grant select on public.organizations to authenticated;
 grant select on public.organization_members to authenticated;
-grant select, insert, update, delete on public.jobs to authenticated;
-grant select, insert, update on public.applications to authenticated;
+grant select, insert, delete on public.jobs to authenticated;
+grant update (title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
+grant select, insert on public.applications to authenticated;
+-- Application status transitions are server-controlled; no direct client UPDATE grant.
 grant select, insert on public.consent_records to authenticated;
 -- audit_events intentionally has no client grants; trusted server only.
 
@@ -234,25 +238,7 @@ create policy applications_insert_self_to_open_job on public.applications
     )
   );
 
-create policy applications_update_candidate_or_recruiter on public.applications
-  for update to authenticated
-  using (
-    candidate_user_id = (select auth.uid())
-    or exists (
-      select 1 from public.jobs j
-      where j.id = job_id
-        and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
-    )
-  )
-  with check (
-    candidate_user_id = (select auth.uid())
-    or exists (
-      select 1 from public.jobs j
-      where j.id = job_id
-        and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
-    )
-  );
-
+-- Application status transitions are intentionally not exposed as direct client updates.
 create policy consent_read_self on public.consent_records
   for select to authenticated using (user_id = (select auth.uid()));
 create policy consent_insert_self on public.consent_records
