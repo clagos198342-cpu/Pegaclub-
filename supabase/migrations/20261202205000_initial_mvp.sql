@@ -242,7 +242,7 @@ language sql
 stable
 security definer
 set search_path = ''
-as $
+as $$
   select p.display_name, p.headline, p.summary, p.region, p.commune, a.created_at
   from public.applications a
   join public.jobs j on j.id = a.job_id
@@ -251,7 +251,7 @@ as $
     and a.status <> 'withdrawn'
     and (select auth.uid()) is not null
     and private.has_org_role(j.organization_id, array['owner','admin','recruiter']);
-$;
+$$;
 
 revoke all on function public.get_application_candidate_profile(uuid) from public, anon;
 grant execute on function public.get_application_candidate_profile(uuid) to authenticated;
@@ -300,7 +300,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   affected_rows integer;
   current_user_id uuid := (select auth.uid());
@@ -321,7 +321,7 @@ begin
   end if;
   return false;
 end;
-$;
+$$;
 
 revoke all on function public.request_organization_verification(uuid) from public, anon;
 grant execute on function public.request_organization_verification(uuid) to authenticated;
@@ -332,7 +332,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   affected_rows integer;
   current_user_id uuid := (select auth.uid());
@@ -354,7 +354,7 @@ begin
   end if;
   return false;
 end;
-$;
+$$;
 
 revoke all on function public.submit_job_for_review(uuid) from public, anon;
 grant execute on function public.submit_job_for_review(uuid) to authenticated;
@@ -400,7 +400,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   current_user_id uuid := (select auth.uid());
   affected_rows integer;
@@ -436,7 +436,7 @@ begin
   end if;
   return false;
 end;
-$;
+$$;
 
 revoke all on function public.update_application_status(uuid, text) from public, anon;
 grant execute on function public.update_application_status(uuid, text) to authenticated;
