@@ -152,11 +152,14 @@ grant insert (id, display_name, headline, summary, region, commune, visibility) 
 grant update (display_name, headline, summary, region, commune, visibility) on public.profiles to authenticated;
 grant select on public.organizations to authenticated;
 grant select on public.organization_members to authenticated;
-grant select, insert, delete on public.jobs to authenticated;
+grant select, delete on public.jobs to authenticated;
+grant insert (organization_id, created_by, title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant update (title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
-grant select, insert on public.applications to authenticated;
+grant select on public.applications to authenticated;
+grant insert (job_id, candidate_user_id, candidate_consent_at) on public.applications to authenticated;
 -- Application status transitions are server-controlled; no direct client UPDATE grant.
-grant select, insert on public.consent_records to authenticated;
+grant select on public.consent_records to authenticated;
+grant insert (user_id, purpose, policy_version, granted) on public.consent_records to authenticated;
 -- audit_events intentionally has no client grants; trusted server only.
 
 alter table public.profiles enable row level security;
