@@ -1,7 +1,7 @@
 -- Static security-contract smoke tests for the initial schema.
 -- Run only against a disposable Supabase test database after applying migrations.
 begin;
-select plan(31);
+select plan(34);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.profiles'::regclass), 'profiles has RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations has RLS enabled');
@@ -24,6 +24,9 @@ select ok(not has_table_privilege('anon', 'public.consent_records', 'select'), '
 select ok(not has_table_privilege('anon', 'public.audit_events', 'select'), 'anon cannot read audit events');
 
 select ok(not has_table_privilege('authenticated', 'public.applications', 'update'), 'clients cannot directly change application status');
+select ok(not has_table_privilege('authenticated', 'public.consent_records', 'insert'), 'clients cannot forge consent records directly');
+select ok(has_function_privilege('authenticated', 'public.update_application_status(uuid, text)', 'execute'), 'authenticated recruiters can use the audited application status RPC');
+select ok(not has_function_privilege('anon', 'public.update_application_status(uuid, text)', 'execute'), 'anonymous users cannot change application status');
 select ok(not has_column_privilege('authenticated', 'public.jobs', 'status', 'UPDATE'), 'clients cannot directly publish or change job status');
 select ok(not has_column_privilege('authenticated', 'public.jobs', 'published_at', 'UPDATE'), 'clients cannot forge publication timestamp');
 
