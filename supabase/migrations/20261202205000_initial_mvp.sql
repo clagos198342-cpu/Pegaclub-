@@ -164,7 +164,7 @@ language sql
 stable
 security definer
 set search_path = ''
-as $
+as $$
   select j.id, j.title, j.description, j.region, j.commune, j.work_mode,
          j.employment_type, j.salary_min, j.salary_max, j.salary_currency,
          j.published_at, o.display_name
@@ -175,7 +175,7 @@ as $
     and (j.expires_at is null or j.expires_at > now())
   order by j.published_at desc nulls last, j.created_at desc
   limit 100;
-$;
+$$;
 
 revoke all on function public.list_public_jobs() from public;
 grant execute on function public.list_public_jobs() to anon, authenticated;
