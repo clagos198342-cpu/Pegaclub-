@@ -1,7 +1,7 @@
 -- Static security-contract smoke tests for the initial schema.
 -- Run only against a disposable Supabase test database after applying migrations.
 begin;
-select plan(19);
+select plan(21);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.profiles'::regclass), 'profiles has RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations has RLS enabled');
@@ -16,7 +16,9 @@ select ok(not has_table_privilege('anon', 'public.organizations', 'select'), 'an
 select ok(not has_table_privilege('anon', 'public.organization_members', 'select'), 'anon cannot read organization_members');
 select ok(not has_table_privilege('anon', 'public.jobs', 'select'), 'anon cannot query jobs table directly');
 select ok(has_function_privilege('anon', 'public.list_public_jobs()', 'execute'), 'anon can call the narrow public listings RPC');
-select ok(not has_column_privilege('authenticated', 'public.applications', 'candidate_consent_at', 'INSERT'), 'clients cannot forge application consent timestamp');
+select ok(not has_table_privilege('authenticated', 'public.applications', 'insert'), 'clients cannot insert applications directly');
+select ok(has_function_privilege('authenticated', 'public.submit_application(uuid, boolean)', 'execute'), 'authenticated users can submit through explicit-consent RPC');
+select ok(not has_function_privilege('anon', 'public.submit_application(uuid, boolean)', 'execute'), 'anonymous users cannot submit applications');
 select ok(not has_table_privilege('anon', 'public.applications', 'select'), 'anon cannot read applications');
 select ok(not has_table_privilege('anon', 'public.consent_records', 'select'), 'anon cannot read consent records');
 select ok(not has_table_privilege('anon', 'public.audit_events', 'select'), 'anon cannot read audit events');
