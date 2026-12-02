@@ -69,7 +69,7 @@ create table public.applications (
   candidate_user_id uuid not null references auth.users(id) on delete restrict,
   status text not null default 'submitted'
     check (status in ('submitted', 'in_review', 'interview', 'offer', 'hired', 'rejected', 'withdrawn')),
-  candidate_consent_at timestamptz not null default now(),
+  candidate_consent_at timestamptz not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (job_id, candidate_user_id)
@@ -180,6 +180,49 @@ $$;
 revoke all on function public.list_public_jobs() from public;
 grant execute on function public.list_public_jobs() to anon, authenticated;
 
+
+-- The only candidate-facing application creation path records affirmative consent.
+create or replace function public.submit_application(target_job_id uuid, consent_confirmed boolean)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  current_user_id uuid := (select auth.uid());
+  new_application_id uuid;
+begin
+  if current_user_id is null then
+    raise exception 'authentication required' using errcode = '28000';
+  end if;
+
+  if consent_confirmed is distinct from true then
+    raise exception 'explicit application consent is required' using errcode = '22023';
+  end if;
+
+  if not exists (
+    select 1
+    from public.jobs j
+    join public.organizations o on o.id = j.organization_id
+    where j.id = target_job_id
+      and j.status = 'published'
+      and o.verification_status = 'verified'
+      and (j.expires_at is null or j.expires_at > now())
+  ) then
+    raise exception 'job is not available for applications' using errcode = '22023';
+  end if;
+
+  insert into public.applications (job_id, candidate_user_id, candidate_consent_at)
+  values (target_job_id, current_user_id, now())
+  returning id into new_application_id;
+
+  return new_application_id;
+end;
+$;
+
+revoke all on function public.submit_application(uuid, boolean) from public, anon;
+grant execute on function public.submit_application(uuid, boolean) to authenticated;
+
 -- No implicit public access. Grants and policies are explicit.
 revoke all on public.profiles, public.organizations, public.organization_members,
   public.jobs, public.applications, public.consent_records, public.audit_events
@@ -194,8 +237,8 @@ grant select, delete on public.jobs to authenticated;
 grant insert (organization_id, created_by, title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant update (title, description, region, commune, work_mode, employment_type, salary_min, salary_max, salary_currency, expires_at) on public.jobs to authenticated;
 grant select on public.applications to authenticated;
-grant insert (job_id, candidate_user_id) on public.applications to authenticated;
--- Application status transitions are server-controlled; no direct client UPDATE grant.
+-- Applications are created only through submit_application(), which requires explicit consent.
+-- No direct client INSERT/UPDATE/DELETE privileges are granted.
 grant select on public.consent_records to authenticated;
 grant insert (user_id, purpose, policy_version, granted) on public.consent_records to authenticated;
 -- audit_events intentionally has no client grants; trusted server only.
@@ -263,19 +306,6 @@ create policy applications_read_candidate_or_org on public.applications
       select 1 from public.jobs j
       where j.id = job_id
         and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
-    )
-  );
-
-create policy applications_insert_self_to_open_job on public.applications
-  for insert to authenticated
-  with check (
-    candidate_user_id = (select auth.uid())
-    and exists (
-      select 1 from public.jobs j
-      where j.id = job_id
-        and j.status = 'published'
-        and (j.expires_at is null or j.expires_at > now())
-        and private.is_org_verified(j.organization_id)
     )
   );
 
