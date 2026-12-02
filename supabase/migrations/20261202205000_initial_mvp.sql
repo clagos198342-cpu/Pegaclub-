@@ -1,0 +1,261 @@
+-- PEGACLUB MVP foundation
+-- Schema only: do not apply until a Supabase project is approved and provisioned.
+-- All privileged organization creation and audit writes must go through trusted server code.
+
+create schema if not exists private;
+
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  display_name text not null default '',
+  headline text,
+  summary text,
+  region text,
+  commune text,
+  visibility text not null default 'private'
+    check (visibility in ('private', 'recruiters', 'public')),
+  status text not null default 'active'
+    check (status in ('active', 'suspended', 'deletion_pending')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.organizations (
+  id uuid primary key default gen_random_uuid(),
+  legal_name text not null,
+  display_name text not null,
+  rut_ciphertext text,
+  verification_status text not null default 'unverified'
+    check (verification_status in ('unverified', 'pending', 'verified', 'rejected', 'suspended')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.organization_members (
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null check (role in ('owner', 'admin', 'recruiter', 'viewer')),
+  status text not null default 'active' check (status in ('invited', 'active', 'suspended', 'removed')),
+  created_at timestamptz not null default now(),
+  primary key (organization_id, user_id)
+);
+
+create table public.jobs (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete restrict,
+  created_by uuid not null references auth.users(id) on delete restrict,
+  title text not null,
+  description text not null,
+  region text,
+  commune text,
+  work_mode text not null check (work_mode in ('onsite', 'hybrid', 'remote', 'to_be_defined')),
+  employment_type text,
+  salary_min numeric(14,2),
+  salary_max numeric(14,2),
+  salary_currency char(3) not null default 'CLP',
+  status text not null default 'draft'
+    check (status in ('draft', 'pending_review', 'published', 'paused', 'closed', 'rejected')),
+  published_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (salary_min is null or salary_min >= 0),
+  check (salary_max is null or salary_max >= 0),
+  check (salary_min is null or salary_max is null or salary_max >= salary_min)
+);
+
+create table public.applications (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null references public.jobs(id) on delete restrict,
+  candidate_user_id uuid not null references auth.users(id) on delete restrict,
+  status text not null default 'submitted'
+    check (status in ('submitted', 'in_review', 'interview', 'offer', 'hired', 'rejected', 'withdrawn')),
+  candidate_consent_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (job_id, candidate_user_id)
+);
+
+create table public.consent_records (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  purpose text not null,
+  policy_version text not null,
+  granted boolean not null,
+  recorded_at timestamptz not null default now(),
+  withdrawn_at timestamptz
+);
+
+create table public.audit_events (
+  id uuid primary key default gen_random_uuid(),
+  actor_user_id uuid references auth.users(id) on delete set null,
+  action text not null,
+  resource_type text not null,
+  resource_id uuid,
+  metadata_minimized jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index organization_members_user_idx on public.organization_members(user_id, status);
+create index jobs_public_listing_idx on public.jobs(status, published_at desc, expires_at);
+create index jobs_org_idx on public.jobs(organization_id, status);
+create index applications_candidate_idx on public.applications(candidate_user_id, created_at desc);
+create index applications_job_idx on public.applications(job_id, status);
+create index consent_records_user_idx on public.consent_records(user_id, recorded_at desc);
+create index audit_events_resource_idx on public.audit_events(resource_type, resource_id, created_at desc);
+
+-- SECURITY DEFINER helpers are isolated in a non-exposed schema and pin search_path.
+create or replace function private.has_org_role(target_org_id uuid, allowed_roles text[])
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.organization_members m
+    where m.organization_id = target_org_id
+      and m.user_id = (select auth.uid())
+      and m.status = 'active'
+      and m.role = any(allowed_roles)
+  );
+$$;
+
+create or replace function private.is_org_verified(target_org_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.organizations o
+    where o.id = target_org_id
+      and o.verification_status = 'verified'
+  );
+$$;
+
+revoke all on function private.has_org_role(uuid, text[]) from public, anon;
+revoke all on function private.is_org_verified(uuid) from public, anon;
+grant usage on schema private to authenticated;
+grant execute on function private.has_org_role(uuid, text[]) to authenticated;
+grant execute on function private.is_org_verified(uuid) to authenticated;
+
+-- No implicit public access. Grants and policies are explicit.
+revoke all on public.profiles, public.organizations, public.organization_members,
+  public.jobs, public.applications, public.consent_records, public.audit_events
+from anon, authenticated;
+
+grant select, insert, update on public.profiles to authenticated;
+grant select on public.organizations to authenticated;
+grant select on public.organization_members to authenticated;
+grant select, insert, update, delete on public.jobs to authenticated;
+grant select, insert, update on public.applications to authenticated;
+grant select, insert on public.consent_records to authenticated;
+-- audit_events intentionally has no client grants; trusted server only.
+
+alter table public.profiles enable row level security;
+alter table public.organizations enable row level security;
+alter table public.organization_members enable row level security;
+alter table public.jobs enable row level security;
+alter table public.applications enable row level security;
+alter table public.consent_records enable row level security;
+alter table public.audit_events enable row level security;
+
+create policy profiles_read_self on public.profiles
+  for select to authenticated using ((select auth.uid()) = id);
+create policy profiles_insert_self on public.profiles
+  for insert to authenticated with check ((select auth.uid()) = id);
+create policy profiles_update_self on public.profiles
+  for update to authenticated
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
+
+create policy organizations_read_member on public.organizations
+  for select to authenticated
+  using (private.has_org_role(id, array['owner','admin','recruiter','viewer']));
+
+create policy organization_members_read_self_or_admin on public.organization_members
+  for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or private.has_org_role(organization_id, array['owner','admin'])
+  );
+
+create policy jobs_read_published_or_member on public.jobs
+  for select to authenticated
+  using (
+    (
+      status = 'published'
+      and (expires_at is null or expires_at > now())
+      and private.is_org_verified(organization_id)
+    )
+    or private.has_org_role(organization_id, array['owner','admin','recruiter','viewer'])
+  );
+
+create policy jobs_insert_recruiter on public.jobs
+  for insert to authenticated
+  with check (
+    created_by = (select auth.uid())
+    and private.has_org_role(organization_id, array['owner','admin','recruiter'])
+  );
+
+create policy jobs_update_recruiter on public.jobs
+  for update to authenticated
+  using (private.has_org_role(organization_id, array['owner','admin','recruiter']))
+  with check (private.has_org_role(organization_id, array['owner','admin','recruiter']));
+
+create policy jobs_delete_admin on public.jobs
+  for delete to authenticated
+  using (private.has_org_role(organization_id, array['owner','admin']));
+
+create policy applications_read_candidate_or_org on public.applications
+  for select to authenticated
+  using (
+    candidate_user_id = (select auth.uid())
+    or exists (
+      select 1 from public.jobs j
+      where j.id = job_id
+        and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
+    )
+  );
+
+create policy applications_insert_self_to_open_job on public.applications
+  for insert to authenticated
+  with check (
+    candidate_user_id = (select auth.uid())
+    and exists (
+      select 1 from public.jobs j
+      where j.id = job_id
+        and j.status = 'published'
+        and (j.expires_at is null or j.expires_at > now())
+        and private.is_org_verified(j.organization_id)
+    )
+  );
+
+create policy applications_update_candidate_or_recruiter on public.applications
+  for update to authenticated
+  using (
+    candidate_user_id = (select auth.uid())
+    or exists (
+      select 1 from public.jobs j
+      where j.id = job_id
+        and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
+    )
+  )
+  with check (
+    candidate_user_id = (select auth.uid())
+    or exists (
+      select 1 from public.jobs j
+      where j.id = job_id
+        and private.has_org_role(j.organization_id, array['owner','admin','recruiter'])
+    )
+  );
+
+create policy consent_read_self on public.consent_records
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy consent_insert_self on public.consent_records
+  for insert to authenticated with check (user_id = (select auth.uid()));
+
+-- No client-facing policy for audit_events: writes/reads are server-controlled.
