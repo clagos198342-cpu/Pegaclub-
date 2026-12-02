@@ -1,7 +1,7 @@
 -- Static security-contract smoke tests for the initial schema.
 -- Run only against a disposable Supabase test database after applying migrations.
 begin;
-select plan(21);
+select plan(25);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.profiles'::regclass), 'profiles has RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations has RLS enabled');
@@ -26,6 +26,11 @@ select ok(not has_table_privilege('anon', 'public.audit_events', 'select'), 'ano
 select ok(not has_table_privilege('authenticated', 'public.applications', 'update'), 'clients cannot directly change application status');
 select ok(not has_column_privilege('authenticated', 'public.jobs', 'status', 'UPDATE'), 'clients cannot directly publish or change job status');
 select ok(not has_column_privilege('authenticated', 'public.jobs', 'published_at', 'UPDATE'), 'clients cannot forge publication timestamp');
+
+select ok(has_function_privilege('authenticated', 'public.create_organization(text, text)', 'execute'), 'authenticated users can create an organization through the controlled RPC');
+select ok(not has_function_privilege('anon', 'public.create_organization(text, text)', 'execute'), 'anonymous users cannot create organizations');
+select ok(has_function_privilege('authenticated', 'public.withdraw_application(uuid)', 'execute'), 'authenticated users can call the withdrawal RPC');
+select ok(not has_function_privilege('anon', 'public.withdraw_application(uuid)', 'execute'), 'anonymous users cannot withdraw applications');
 
 select * from finish();
 rollback;
