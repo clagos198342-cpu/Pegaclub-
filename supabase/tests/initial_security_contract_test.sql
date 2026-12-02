@@ -1,0 +1,27 @@
+-- Static security-contract smoke tests for the initial schema.
+-- Run only against a disposable Supabase test database after applying migrations.
+begin;
+select plan(17);
+
+select ok((select relrowsecurity from pg_class where oid = 'public.profiles'::regclass), 'profiles has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.organization_members'::regclass), 'organization_members has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.jobs'::regclass), 'jobs has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.applications'::regclass), 'applications has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.consent_records'::regclass), 'consent_records has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.audit_events'::regclass), 'audit_events has RLS enabled');
+
+select ok(not has_table_privilege('anon', 'public.profiles', 'select'), 'anon cannot read profiles');
+select ok(not has_table_privilege('anon', 'public.organizations', 'select'), 'anon cannot read organizations');
+select ok(not has_table_privilege('anon', 'public.organization_members', 'select'), 'anon cannot read organization_members');
+select ok(not has_table_privilege('anon', 'public.jobs', 'select'), 'anon cannot query jobs directly; public listings need an explicitly scoped public endpoint/view');
+select ok(not has_table_privilege('anon', 'public.applications', 'select'), 'anon cannot read applications');
+select ok(not has_table_privilege('anon', 'public.consent_records', 'select'), 'anon cannot read consent records');
+select ok(not has_table_privilege('anon', 'public.audit_events', 'select'), 'anon cannot read audit events');
+
+select ok(not has_table_privilege('authenticated', 'public.applications', 'update'), 'clients cannot directly change application status');
+select ok(not has_column_privilege('authenticated', 'public.jobs', 'status', 'UPDATE'), 'clients cannot directly publish or change job status');
+select ok(not has_column_privilege('authenticated', 'public.jobs', 'published_at', 'UPDATE'), 'clients cannot forge publication timestamp');
+
+select * from finish();
+rollback;
