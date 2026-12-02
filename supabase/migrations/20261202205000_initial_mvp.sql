@@ -187,7 +187,7 @@ returns uuid
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   current_user_id uuid := (select auth.uid());
   new_application_id uuid;
@@ -218,11 +218,41 @@ begin
 
   return new_application_id;
 end;
-$;
+$$;
 
 revoke all on function public.submit_application(uuid, boolean) from public, anon;
 grant execute on function public.submit_application(uuid, boolean) to authenticated;
 
+
+-- Recruiters can see only the minimal profile of a person who applied
+-- to a vacancy belonging to their organization. An application is created
+-- only through submit_application(), which requires affirmative consent.
+create or replace function public.get_application_candidate_profile(target_application_id uuid)
+returns table (
+  display_name text,
+  headline text,
+  summary text,
+  region text,
+  commune text,
+  applied_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $
+  select p.display_name, p.headline, p.summary, p.region, p.commune, a.created_at
+  from public.applications a
+  join public.jobs j on j.id = a.job_id
+  join public.profiles p on p.id = a.candidate_user_id
+  where a.id = target_application_id
+    and a.status <> 'withdrawn'
+    and (select auth.uid()) is not null
+    and private.has_org_role(j.organization_id, array['owner','admin','recruiter']);
+$;
+
+revoke all on function public.get_application_candidate_profile(uuid) from public, anon;
+grant execute on function public.get_application_candidate_profile(uuid) to authenticated;
 
 -- A user creates an unverified organization and becomes its first owner atomically.
 create or replace function public.create_organization(legal_name_input text, display_name_input text)
@@ -230,7 +260,7 @@ returns uuid
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   current_user_id uuid := (select auth.uid());
   new_organization_id uuid;
@@ -257,7 +287,7 @@ begin
 
   return new_organization_id;
 end;
-$;
+$$;
 
 revoke all on function public.create_organization(text, text) from public, anon;
 grant execute on function public.create_organization(text, text) to authenticated;
@@ -268,7 +298,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   current_user_id uuid := (select auth.uid());
   affected_rows integer;
@@ -291,7 +321,7 @@ begin
   end if;
   return false;
 end;
-$;
+$$;
 
 revoke all on function public.withdraw_application(uuid) from public, anon;
 grant execute on function public.withdraw_application(uuid) to authenticated;
